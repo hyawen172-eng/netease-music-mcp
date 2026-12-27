@@ -317,8 +317,15 @@ class ThreadedHTTPServer(HTTPServer):
             self.shutdown_request(request)
 
 if __name__ == '__main__':
-    if len(MCP_TOKEN) < 32 or not NETEASE_COOKIE:
-        raise SystemExit('Set MCP_AUTH_TOKEN (at least 32 characters) and NETEASE_COOKIE before starting.')
+    errors = []
+    if not MCP_TOKEN:
+        errors.append('MCP_AUTH_TOKEN is missing or empty. Check Render Environment KEY.')
+    elif len(MCP_TOKEN) < 32:
+        errors.append('MCP_AUTH_TOKEN is too short (minimum 32 characters).')
+    if not NETEASE_COOKIE:
+        errors.append('NETEASE_COOKIE is missing or empty. Check Render Environment KEY.')
+    if errors:
+        raise SystemExit('\n'.join(errors))
     print("NetEase Music MCP v2 on port " + str(PORT))
     print("Tools: " + str(len(TOOLS)))
     server = ThreadedHTTPServer(('0.0.0.0', PORT), MCPHandler)
