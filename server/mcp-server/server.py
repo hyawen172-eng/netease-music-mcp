@@ -235,9 +235,25 @@ class MCPHandler(http.server.BaseHTTPRequestHandler):
         self._cors()
         self.end_headers()
     def do_GET(self):
-        if self.path == '/health':
-            self._json_response({"status": "ok", "tools": len(TOOLS)})
-        elif self.path.startswith('/sse'):
+        # Browser previews and proxies can append query parameters or slashes.
+        path = urllib.parse.urlsplit(self.path).path.rstrip('/') or '/'
+        if path in ('/', '/health', '/healthz'):
+            payload = json.dumps({"status": "ok", "tools": len(TOOLS),
+                                  "service": "netease-music-mcp", "revision": "health-r2"}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        elif path == '/mcp':
+            # Streamable HTTP uses POST; this server does not offer GET streams.
+            if self._authorized():
+                self.send_response(405)
+                self.send_header('Allow', 'POST')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+        elif path == '/sse':
             if self._authorized():
                 self._handle_sse()
         else:
