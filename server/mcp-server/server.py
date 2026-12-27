@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import http.server, json, os, urllib.request, urllib.parse, threading, uuid, time
 from http.server import HTTPServer
+import hmac
 
 NETEASE_COOKIE = os.environ.get("NETEASE_COOKIE", "")
-PORT = int(os.environ.get("MCP_PORT", "3456"))
+PORT = int(os.environ.get("PORT", os.environ.get("MCP_PORT", "3456")))
+MCP_TOKEN = os.environ.get("MCP_AUTH_TOKEN", "")
 SESSION_ID = str(uuid.uuid4())
 
 def netease_request(url, data=None):
@@ -219,6 +221,15 @@ def handle_jsonrpc(body):
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Unknown method: " + method}}
 
 class MCPHandler(http.server.BaseHTTPRequestHandler):
+    def _authorized(self):
+        supplied = self.headers.get('Authorization', '')
+        if MCP_TOKEN and hmac.compare_digest(supplied.encode(), ('Bearer ' + MCP_TOKEN).encode()):
+            return True
+        self.send_response(401)
+        self.send_header('WWW-Authenticate', 'Bearer')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+        return False
     def do_OPTIONS(self):
         self.send_response(200)
         self._cors()
@@ -227,12 +238,14 @@ class MCPHandler(http.server.BaseHTTPRequestHandler):
         if self.path == '/health':
             self._json_response({"status": "ok", "tools": len(TOOLS)})
         elif self.path.startswith('/sse'):
-            self._handle_sse()
+            if self._authorized():
+                self._handle_sse()
         else:
             self.send_error(404)
     def do_POST(self):
         if self.path.startswith('/mcp') or self.path.startswith('/message'):
-            self._handle_mcp()
+            if self._authorized():
+                self._handle_mcp()
         else:
             self.send_error(404)
     def _cors(self):
@@ -247,8 +260,17 @@ class MCPHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
     def _handle_mcp(self):
-        length = int(self.headers.get('Content-Length', 0))
-        body = json.loads(self.rfile.read(length)) if length else {}
+        try:
+            length = int(self.headers.get('Content-Length', 0))
+            if not 0 < length <= 1048576:
+                self.send_error(400)
+                return
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError('Invalid request')
+        except (ValueError, UnicodeError):
+            self.send_error(400)
+            return
         method = body.get('method', '')
         if method.startswith('notifications/') or body.get('id') is None:
             self.send_response(204)
@@ -295,6 +317,8 @@ class ThreadedHTTPServer(HTTPServer):
             self.shutdown_request(request)
 
 if __name__ == '__main__':
+    if len(MCP_TOKEN) < 32 or not NETEASE_COOKIE:
+        raise SystemExit('Set MCP_AUTH_TOKEN (at least 32 characters) and NETEASE_COOKIE before starting.')
     print("NetEase Music MCP v2 on port " + str(PORT))
     print("Tools: " + str(len(TOOLS)))
     server = ThreadedHTTPServer(('0.0.0.0', PORT), MCPHandler)
